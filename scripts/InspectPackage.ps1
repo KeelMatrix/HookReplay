@@ -210,7 +210,7 @@ try {
     Assert-ExactDependencies $netstandard @(
         "KeelMatrix.Redaction|[0.1.0]|Build,Analyzers",
         "KeelMatrix.Telemetry|[0.1.1]|Build,Analyzers",
-        "System.Text.Json|10.0.12|Build,Analyzers"
+        "System.Text.Json|10.0.16|Build,Analyzers"
     )
 
     $iconBytes = Get-EntryBytes $packageArchive "icon.png"
