@@ -2,7 +2,7 @@
 param(
     [string] $PackageDirectory = (Join-Path $PSScriptRoot "../artifacts/packages"),
     [ValidatePattern('^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$')]
-    [string] $Version = "0.1.1",
+    [string] $Version = "0.1.2",
     [string] $ExpectedCommit = ""
 )
 
@@ -175,7 +175,33 @@ try {
     Assert-True ($rootReadmeInspection.ExitCode -ne 0) "Inspection accepted a package README copied from the repository root. Output: $($rootReadmeInspection.Output)"
     Assert-True ($rootReadmeInspection.Output -match "(?s)byte-identical.*project-local README") "Inspection did not report the project-local README mismatch clearly. Output: $($rootReadmeInspection.Output)"
 
-    Write-Output "Package inspection contract passed: wrong-case copyright metadata and repository-root README substitutions fail with clear diagnostics and non-zero exits."
+    foreach ($case in @(
+        @{ Framework = "net8.0"; Id = "KeelMatrix.Telemetry"; Version = "[0.1.1]" },
+        @{ Framework = ".NETStandard2.0"; Id = "KeelMatrix.Telemetry"; Version = "[0.1.2]" },
+        @{ Framework = ".NETStandard2.0"; Id = "KeelMatrix.Telemetry"; Version = "[0.1.0, 0.2.0)" },
+        @{ Framework = ".NETStandard2.0"; Id = "System.Text.Json"; Version = "10.0.15" }
+    )) {
+        $directory = Join-Path $temporaryDirectory ([Guid]::NewGuid().ToString("N"))
+        Copy-PackageArtifacts $directory
+        $archive = [IO.Compression.ZipFile]::Open((Join-Path $directory $packageName), [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $manifest = [xml](Get-ZipEntryText $archive $nuspecName)
+            $group = $manifest.package.metadata.dependencies.group | Where-Object targetFramework -eq $case.Framework
+            $dependency = $group.dependency | Where-Object id -eq $case.Id
+            Assert-True ($null -ne $dependency -and $dependency.version -ne $case.Version) "Expected a different $($case.Id) constraint in $($case.Framework)."
+            $dependency.version = $case.Version
+            Replace-ZipEntryText $archive $nuspecName $manifest.OuterXml
+        }
+        finally {
+            $archive.Dispose()
+        }
+
+        $result = Invoke-PackageInspection $directory
+        $diagnostic = "Dependency group '$($case.Framework)' differs"
+        Assert-True ($result.ExitCode -eq 1 -and $result.Output.Contains($diagnostic)) "Expected rejection of $($case.Id) $($case.Version) in $($case.Framework). Output: $($result.Output)"
+    }
+
+    Write-Output "Package inspection contract passed: invalid copyright, README and dependency constraints fail with clear diagnostics and non-zero exits."
 }
 finally {
     if (Test-Path -LiteralPath $temporaryDirectory) {

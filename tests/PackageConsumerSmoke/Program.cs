@@ -145,6 +145,9 @@ try
     }
     Ensure(unsupportedRequestThrowing.Calls == 0, "Invalid request content reached the inner handler.");
 
+    string jsonPath = typeof(System.Text.Json.JsonSerializer).Assembly.Location;
+    var jsonVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(jsonPath);
+    Console.WriteLine($"Runtime {Environment.Version}, Telemetry {telemetryIdentity.Version}, System.Text.Json {jsonPath} (product {jsonVersion.ProductVersion}, file {jsonVersion.FileVersion}).");
     Console.WriteLine("Package consumer smoke passed: Telemetry assembly identity, record, replay, miss, corrected replay, and request/response fail-closed validation.");
 }
 finally
@@ -233,4 +236,3 @@ sealed class LoopbackServer : IDisposable
         return false;
     }
 }
-

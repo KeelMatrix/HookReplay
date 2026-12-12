@@ -5,8 +5,10 @@ Record an intentional `HttpClient` exchange once, then replay it deterministical
 ## Install
 
 ```bash
-dotnet add package KeelMatrix.HookReplay --version 0.1.1
+dotnet add package KeelMatrix.HookReplay --version 0.1.2
 ```
+
+The .NET Standard 2.0 build requires `System.Text.Json` 10.0.16 or later. The .NET 8 build uses the runtime's JSON implementation by default. Both builds accept `KeelMatrix.Telemetry` 0.1.x starting at 0.1.1.
 
 ## Quick Start
 

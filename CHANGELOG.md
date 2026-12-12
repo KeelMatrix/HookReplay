@@ -4,6 +4,13 @@ All notable changes to HookReplay are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.1.2] - Unreleased
+
+### Changed
+
+* Raised the minimum `System.Text.Json` version to `10.0.16` for .NET Standard 2.0. The .NET 8 build continues to use the runtime's JSON implementation.
+* Both builds accept `KeelMatrix.Telemetry` patches from `0.1.1` up to, but excluding, `0.2.0`.
+
 ## [0.1.1] - 2026-09-23
 
 ### Changed

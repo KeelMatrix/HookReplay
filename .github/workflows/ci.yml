@@ -52,7 +52,7 @@ jobs:
         id: package-version
         shell: pwsh
         run: |
-          $version = (& pwsh -NoProfile -File scripts/GetReleaseVersion.ps1 -Tag v0.1.1 | Out-String).Trim()
+          $version = (& pwsh -NoProfile -File scripts/GetReleaseVersion.ps1 -Tag v0.1.2 | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
             throw "Could not derive the CI package version."
           }
@@ -145,7 +145,7 @@ jobs:
           -p:Version=${{ steps.package-version.outputs.version }}
           --output ./artifacts/packages
 
-      - name: Verify package inspection copyright contract
+      - name: Verify package inspection contract
         shell: pwsh
         run: pwsh -NoProfile -File tests/VerifyPackageInspectionContract.ps1 -PackageDirectory ./artifacts/packages -Version ${{ steps.package-version.outputs.version }} -ExpectedCommit "${{ github.sha }}"
 
