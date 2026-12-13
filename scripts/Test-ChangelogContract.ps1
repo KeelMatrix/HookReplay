@@ -176,9 +176,13 @@ function Get-VisibleText($Inlines) {
         elseif ($inline -is [Markdig.Syntax.Inlines.HtmlEntityInline]) {
             $inline.Transcoded.ToString()
         }
-        elseif ($inline -is [Markdig.Syntax.Inlines.LineBreakInline] -or
-            ($inline -is [Markdig.Syntax.Inlines.HtmlInline] -and $inline.Tag -match '^<br\s*/?>$')) {
-            "`n"
+        elseif ($inline -is [Markdig.Syntax.Inlines.LineBreakInline]) {
+            # A soft wrap can start a status line, but only a hard break
+            # (Unicode line separator) ends a statement before more text.
+            if ($inline.IsHard) { [char]0x2028 } else { "`n" }
+        }
+        elseif ($inline -is [Markdig.Syntax.Inlines.HtmlInline] -and $inline.Tag -match '^<br(?:\s[^>]*)?/?>$') {
+            [char]0x2028
         }
         elseif ($inline -is [Markdig.Syntax.Inlines.ContainerInline] -and
             -not ($inline -is [Markdig.Syntax.Inlines.LinkInline] -and $inline.IsImage)) {
@@ -187,15 +191,64 @@ function Get-VisibleText($Inlines) {
     }
 }
 
-function Test-Unfinished([string] $Text) {
+function Get-VisibleBlocks($Document) {
+    foreach ($block in [Markdig.Syntax.MarkdownObjectExtensions]::Descendants($Document)) {
+        $topLevel = $block.Parent -is [Markdig.Syntax.MarkdownDocument]
+        if ($block -is [Markdig.Syntax.HeadingBlock] -or $block -is [Markdig.Syntax.ParagraphBlock]) {
+            [pscustomobject]@{
+                Text = ((Get-VisibleText $block.Inline) -join '').Trim()
+                Level = [int]$block.Level
+                TopLevel = $topLevel
+            }
+            continue
+        }
+        if ($block -isnot [Markdig.Syntax.HtmlBlock]) {
+            continue
+        }
+
+        # Markdig leaves block HTML opaque. Read simple paragraphs and headings
+        # separately so adjacent elements cannot hide a hold or duplicate.
+        $html = $block.Lines.ToString() -replace '(?s)<!--.*?-->', ''
+        $html = $html -replace '<br\s*>', '<br/>'
+        try {
+            $fragment = [System.Xml.Linq.XElement]::Parse("<root>$html</root>", 'PreserveWhitespace')
+        }
+        catch [System.Xml.XmlException] {
+            [pscustomobject]@{ Unsupported = $true; Text = $html }
+            continue
+        }
+        foreach ($node in $fragment.Nodes()) {
+            if ($node -is [System.Xml.Linq.XText] -and [string]::IsNullOrWhiteSpace($node.Value)) {
+                continue
+            }
+            $name = $node.Name.LocalName
+            if ($name -in 'pre', 'code') {
+                continue
+            }
+            if ($name -notmatch '^(p|div|h[1-6])$' -or
+                ($node.Descendants() | Where-Object { $_.Name.LocalName -notin 'strong', 'em', 'b', 'i', 'a', 'span', 'code', 'br' })) {
+                [pscustomobject]@{ Unsupported = $true; Text = $node.ToString() }
+                continue
+            }
+            foreach ($break in @($node.Descendants() | Where-Object { $_.Name.LocalName -eq 'br' })) {
+                $break.ReplaceWith([string][char]0x2028)
+            }
+            $level = if ($name -match '^h([1-6])$') { [int]$Matches[1] } else { 0 }
+            [pscustomobject]@{ Text = $node.Value.Trim(); Level = $level; TopLevel = $topLevel }
+        }
+    }
+}
+
+function Test-Unfinished([string] $Text, [string] $Version) {
     # Match status statements and directives, not words like "draft" in prose.
     $status = 'draft|planned|unreleased|pre[-\s]?release|pending|(?:on\s+)?hold|coming\s+soon|not\s+(?:yet\s+)?(?:published|released)'
     $placeholder = 't\.?b\.?d|todo|to\s+be\s+determined|none|n/a|no\s+(?:changes|notes)'
     $label = '(?:release\s+|publication\s+)?status\s*[:=-]\s*|(?:this\s+|the\s+)?(?:version|release|package)\s+is\s+'
-    $end = '(?=$|\s*[.!?:;,(\p{Pd}])'
-    return $Text -match "\bdo\s+not\s+(?:publish|release)(?:\s+(?:this|the)\s+(?:version|package|release))?(?:$end|\s+(?:yet|until|before)\b)" -or
+    $end = '(?=\s*(?:$|[\p{Zl}.!?:;,(\p{Pd}]))'
+    $target = "(?:(?:this|the)\s+(?:version|package|release)|v?$([regex]::Escape($Version))(?![.\-+]\w))"
+    return $Text -match "\bdo\s+not\s+(?:publish|release)(?:\s+$target)?(?:$end|\s+(?:yet|until|before)\b)" -or
         $Text -match "\b(?:$label)(?:$status|$placeholder)\b" -or
-        $Text -match "(?:^|[\n.!?:;\p{Pd}]\s*)(?:$status|$placeholder)$end"
+        $Text -match "(?:^|[\n\p{Zl}.!?:;\p{Pd}]\s*)(?:$status|$placeholder)$end"
 }
 
 function Get-FinalReleaseDate([string] $Text, [string] $Version) {
@@ -206,29 +259,32 @@ function Get-FinalReleaseDate([string] $Text, [string] $Version) {
     $unreleasedParent = $false
     $hasNotes = $false
 
-    foreach ($block in [Markdig.Syntax.MarkdownObjectExtensions]::Descendants($document)) {
-        $heading = $block -is [Markdig.Syntax.HeadingBlock]
-        if (-not $heading -and $block -isnot [Markdig.Syntax.ParagraphBlock]) {
+    foreach ($block in Get-VisibleBlocks $document) {
+        $visible = $block.Text
+        if ($block.Unsupported) {
+            if ($section -ne 'other' -or $visible -match '<h[1-6]\b') {
+                Fail "ambiguous HTML block in changelog. Use Markdown for release headings and notes."
+            }
             continue
         }
 
-        $visible = ((Get-VisibleText $block.Inline) -join '').Trim()
-        if ($heading -and $block.Parent -is [Markdig.Syntax.MarkdownDocument]) {
-            if ($visible -match "^\[?v?$versionPattern(?![\d.])") {
-                if ($date) {
-                    Fail "release version '$Version' must have exactly one changelog release heading."
-                }
-                if ($block.Level -ne 2 -or $unreleasedParent) {
-                    Fail "release version '$Version' must be a level-two heading outside Unreleased."
-                }
-                if ($visible -notmatch "^(?:\[$versionPattern\]|$versionPattern)\s*-\s*(?<date>\d{4}-\d{2}-\d{2})$") {
-                    Fail "release heading '$visible' must end with a release date in yyyy-MM-dd form."
-                }
-                $date = $Matches.date
-                $section = 'target'
-                continue
+        $heading = $block.Level -gt 0
+        if ($heading -and $visible -match "^\[?v?$versionPattern(?![\d.])") {
+            if ($date) {
+                Fail "release version '$Version' must have exactly one changelog release heading."
             }
+            if (-not $block.TopLevel -or $block.Level -ne 2 -or $unreleasedParent) {
+                Fail "release version '$Version' must be a level-two heading outside Unreleased."
+            }
+            if ($visible -notmatch "^(?:\[$versionPattern\]|$versionPattern)\s*-\s*(?<date>\d{4}-\d{2}-\d{2})$") {
+                Fail "release heading '$visible' must end with a release date in yyyy-MM-dd form."
+            }
+            $date = $Matches.date
+            $section = 'target'
+            continue
+        }
 
+        if ($heading -and $block.TopLevel) {
             if ($block.Level -eq 1) {
                 $unreleasedParent = $visible -match '\bunreleased\b'
             }
@@ -244,10 +300,10 @@ function Get-FinalReleaseDate([string] $Text, [string] $Version) {
         if ($section -eq 'other') {
             continue
         }
-        if (Test-Unfinished $visible) {
+        if (Test-Unfinished $visible $Version) {
             Fail "release version '$Version' is marked as unfinished or on hold."
         }
-        if ($heading -and $block.Level -le 2 -and $section -eq 'target') {
+        if ($heading -and $block.TopLevel -and $block.Level -le 2 -and $section -eq 'target') {
             $section = 'other'
         }
         if ($section -eq 'target' -and -not $heading -and $visible -match '\p{L}' -and

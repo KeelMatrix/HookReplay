@@ -118,6 +118,25 @@ try {
     Write-Fixture $notesRoot $heading
     $notesPath = Join-Path $notesRoot "CHANGELOG.md"
     $invalidEntries = [ordered]@{
+        'intro hard break' = "**DO NOT PUBLISH**  `nAwaiting sign-off.`n`n$entry"
+        'hold before explanation' = "$entry`n* **DO NOT RELEASE**<br>Awaiting sign-off."
+        'hard break in bullet' = "$entry`n* **Not yet released**  `n  Awaiting sign-off."
+        'draft before break' = "$entry`n* **Draft**<br>Awaiting sign-off."
+        'hold between breaks' = "$entry`n* Release status<br>**DO NOT PUBLISH**<br>Awaiting sign-off."
+        'only paragraph on hold' = "$heading`n`n**Not yet released**  `nAwaiting sign-off."
+        'split directive before break' = "$entry`n* Do not<BR />publish\`n  Awaiting sign-off."
+        'release object' = "$entry`n* **DO NOT RELEASE 1.2.3**"
+        'publication object' = "$entry`n* Do not publish **v1.2.3**."
+        'wrapped object' = "$entry`n* Do not publish`n  v1.2.3 until approved."
+        'block intro' = "<p>DO NOT RELEASE</p>`n`n$entry"
+        'block hold' = "$entry`n`n<p><strong>DO NOT PUBLISH</strong></p>"
+        'block duplicate' = "$entry`n`n<h2>[1.2.3] - Unreleased</h2>"
+        'quoted dated duplicate' = "$entry`n`n> <h2>[1.2.3] - $today</h2>"
+        'quoted heading before hold' = "$entry`n`n> ## Notice`n`n* DO NOT RELEASE"
+        'block duplicate after prior entry' = "$entry`n`n## [1.2.2] - $today`n`n<h2><em>[1.2.3]</em> - $today</h2>"
+        'adjacent paragraphs' = "$entry`n`n<p>DO NOT RELEASE</p><p>Awaiting sign-off.</p>"
+        'break in block' = "$entry`n`n<p>Do not publish <em>v1.2.3</em><br>Awaiting sign-off.</p>"
+        'ambiguous block' = "$entry`n`n<p>DO NOT RELEASE"
         'conditional hold' = "$entry`n* Do not **release** until the notes are final."
         'status sentence' = "$entry`n* This version is not yet published."
         'wrapped continuation' = "$entry`n  **DO NOT**<br>RELEASE"
@@ -164,10 +183,26 @@ $entry
 
 * Fixed a crash when a draft request contains a planned retry.
 * Do not publish credentials in shared examples.
+* Do not publish
+  credentials in examples.
+* Do not release 1.2.30.
+* Draft requests can include a planned retry.
+
+<p>Do not <strong>publish</strong> credentials in examples.</p>
+
+<!-- <p>DO NOT RELEASE</p> -->
+
+<pre><code>Do not release.</code></pre>
+
+~~~text
+Do not publish.
+~~~
 
 ## [1.2.2] - $today
 
 * Status: Draft
+
+<p>DO NOT RELEASE</p>
 "@
     [IO.File]::WriteAllText($notesPath, $validNotes)
     $result = Invoke-Contract $notesRoot "v1.2.3"
@@ -277,7 +312,7 @@ dotnet add package KeelMatrix.HookReplay `
     $firstCommit = (Invoke-Native "git" @("rev-parse", "HEAD") $exactCommitRoot).Output.Trim()
 
     $committedNotes = Join-Path $exactCommitRoot "CHANGELOG.md"
-    [IO.File]::AppendAllText($committedNotes, "`n* DO NOT RELEASE.`n")
+    [IO.File]::AppendAllText($committedNotes, "`n* DO NOT RELEASE **v1.2.3**<br>Awaiting sign-off.`n")
     $result = Invoke-Contract $exactCommitRoot "v1.2.3" $firstCommit
     Assert-True ($result.ExitCode -eq 0) "A local hold must not change the committed final notes. Output: $($result.Output)"
 

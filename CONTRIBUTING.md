@@ -38,6 +38,6 @@ The local hook rejects identity trailers and internal metadata. The history-hygi
 
 ## Release publication
 
-Follow the [pre-tag checks](AGENTS.md#commands) to verify the dated release notes, version and install examples in the committed files. Run `pwsh -NoProfile -File tests/VerifyChangelogContract.ps1` to exercise the validation rules locally.
+Follow the [pre-tag checks](AGENTS.md#commands) to verify the dated release notes, version and install examples in the committed files. Check the rendered introduction and release entry for duplicate headings or hold notices, including those separated by line breaks or HTML. Run `pwsh -NoProfile -File tests/VerifyChangelogContract.ps1` to exercise the validation rules locally.
 
 The release workflow creates one validated `.nupkg` and its adjacent `.snupkg`, then pushes the exact `.nupkg` once to NuGet.org. NuGet publishes the adjacent symbol package as part of that paired push, so the workflow intentionally has no separate symbol push.

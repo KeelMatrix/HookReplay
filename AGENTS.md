@@ -22,6 +22,8 @@
 
 Before creating a release tag, give the target version exactly one visible `## [X.Y.Z] - yyyy-MM-dd` heading in [CHANGELOG.md](CHANGELOG.md). Use a valid date no later than today in UTC. Include substantive release notes outside comments and code blocks. Resolve draft or hold notices in the introduction and target entry. A separate empty `## [Unreleased]` section is allowed.
 
+The check reads a soft wrap as part of the same sentence. A Markdown hard break, `<br>` or paragraph boundary can end a hold notice. A notice can name the version with or without the `v` prefix. Simple HTML paragraphs and headings count as visible text. Use Markdown if the check cannot interpret a block of HTML.
+
 Run the publication check on the exact commit you intend to tag.
 
 ```powershell
