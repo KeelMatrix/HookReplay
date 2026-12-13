@@ -4,12 +4,13 @@ All notable changes to HookReplay are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [0.1.2] - Unreleased
+## [0.1.2] - 2026-12-13
 
 ### Changed
 
-* Raised the minimum `System.Text.Json` version to `10.0.16` for .NET Standard 2.0. The .NET 8 build continues to use the runtime's JSON implementation.
-* Both builds accept `KeelMatrix.Telemetry` patches from `0.1.1` up to, but excluding, `0.2.0`.
+* The .NET Standard 2.0 build raises the minimum `System.Text.Json` version from 10.0.12 to 10.0.16. The .NET 8 build still uses the runtime's JSON implementation by default.
+* Both builds now accept `KeelMatrix.Telemetry` 0.1.x starting at 0.1.1 instead of requiring exactly 0.1.1.
+* If you use HookReplay and QueryWatch together at 0.1.0, upgrade both to 0.1.2 in the same restore, including `KeelMatrix.QueryWatch.EfCore` if installed. Refresh any NuGet lock files.
 
 ## [0.1.1] - 2026-09-23
 

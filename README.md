@@ -8,7 +8,7 @@ Real HTTP calls make integration tests slow and flaky. HookReplay records an int
 dotnet add package KeelMatrix.HookReplay
 ~~~
 
-In HookReplay 0.1.2 (unreleased), the .NET Standard 2.0 build requires `System.Text.Json` 10.0.16 or later. The .NET 8 build uses the runtime's JSON implementation by default. Both builds accept `KeelMatrix.Telemetry` 0.1.x starting at 0.1.1.
+In HookReplay 0.1.2, the .NET Standard 2.0 build requires `System.Text.Json` 10.0.16 or later. The .NET 8 build uses the runtime's JSON implementation by default. Both builds accept `KeelMatrix.Telemetry` 0.1.x starting at 0.1.1.
 
 ## Quick Start
 
