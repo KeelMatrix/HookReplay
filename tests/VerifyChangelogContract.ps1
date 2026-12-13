@@ -112,6 +112,67 @@ New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
 try {
     $today = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
 
+    $notesRoot = Join-Path $temporaryDirectory "release-notes"
+    $heading = "## [1.2.3] - $today"
+    $entry = "$heading`n`n### Changed`n`n* Raises the minimum JSON dependency."
+    Write-Fixture $notesRoot $heading
+    $notesPath = Join-Path $notesRoot "CHANGELOG.md"
+    $invalidEntries = [ordered]@{
+        'conditional hold' = "$entry`n* Do not **release** until the notes are final."
+        'status sentence' = "$entry`n* This version is not yet published."
+        'wrapped continuation' = "$entry`n  **DO NOT**<br>RELEASE"
+        'status after note' = "$heading`n`n* Fixes JSON`n  **Not yet released**"
+        'status only' = "$heading`n`n* Status: Final"
+        'hold heading' = "$entry`n`n## **Do not publish**"
+        'draft status' = "$entry`n* Status: Draft"
+        'planned' = "$entry`n* Planned"
+        'hold' = "$entry`n* DO NOT PUBLISH."
+        'marked status' = "$entry`n* **Not yet released**"
+        'heading suffix' = "$heading - DO NOT RELEASE`n`n* Updates JSON."
+        'intro hold' = "**DO NOT RELEASE**`n`n$entry"
+        'empty' = $heading
+        'comment only' = "$heading`n`n### Changed`n`n* <!-- waiting for notes -->"
+        'duplicate' = "$entry`n`n$entry"
+        'formatted duplicate' = "$entry`n`n## **[1.2.3]** - Unreleased"
+        'linked duplicate' = "$entry`n`n## [1.2.3](release) - $today"
+        'hidden' = "<!--`n$entry`n-->"
+        'fenced' = "~~~text`n$entry`n~~~"
+        'code only' = "$heading`n`n~~~`nExample`n~~~"
+        'wrapped status' = "$entry`n* **Not** yet`n  published."
+        'wrapped directive' = "**Do not**`n_release_.`n`n$entry"
+        'split word' = "$entry`n* **Unre**leased"
+        'formatted label' = "$entry`n* **Release status**: _On hold_"
+        'bare bullet' = "$heading`n`n*"
+        'placeholder' = "$heading`n`n* TODO"
+        'no changes' = "$heading`n`n* None."
+        'pending' = "$entry`n* TBD"
+    }
+    foreach ($case in $invalidEntries.GetEnumerator()) {
+        [IO.File]::WriteAllText($notesPath, "# Changelog`n`n$($case.Value)`n`n## [1.2.2] - $today`n`n* Earlier notes.")
+        $result = Invoke-Contract $notesRoot "v1.2.3"
+        Assert-True ($result.ExitCode -ne 0 -and $result.Output -match 'Changelog\s+contract\s+failed') "Expected rejection of $($case.Key). $($result.Output)"
+    }
+
+    $validNotes = @"
+# Changelog
+
+## [Unreleased]
+
+$entry
+
+### Fixed
+
+* Fixed a crash when a draft request contains a planned retry.
+* Do not publish credentials in shared examples.
+
+## [1.2.2] - $today
+
+* Status: Draft
+"@
+    [IO.File]::WriteAllText($notesPath, $validNotes)
+    $result = Invoke-Contract $notesRoot "v1.2.3"
+    Assert-True ($result.ExitCode -eq 0) "Ordinary prose and earlier releases must not block final notes. $($result.Output)"
+
     $plannedRoot = Join-Path $temporaryDirectory "planned"
     Write-Fixture $plannedRoot "## [1.2.3] - Planned (not yet published)"
     $result = Invoke-Contract $plannedRoot "v1.2.3"
@@ -215,19 +276,24 @@ dotnet add package KeelMatrix.HookReplay `
     Assert-True ($firstCommitResult.ExitCode -eq 0) "Could not create the exact-commit fixture commit. $($firstCommitResult.Output)"
     $firstCommit = (Invoke-Native "git" @("rev-parse", "HEAD") $exactCommitRoot).Output.Trim()
 
+    $committedNotes = Join-Path $exactCommitRoot "CHANGELOG.md"
+    [IO.File]::AppendAllText($committedNotes, "`n* DO NOT RELEASE.`n")
     $result = Invoke-Contract $exactCommitRoot "v1.2.3" $firstCommit
-    Assert-True ($result.ExitCode -eq 0) "The exact checked-out commit should pass when all metadata is consistent. Output: $($result.Output)"
+    Assert-True ($result.ExitCode -eq 0) "A local hold must not change the committed final notes. Output: $($result.Output)"
 
-    [IO.File]::AppendAllText((Join-Path $exactCommitRoot "README.md"), "# second commit`n", [Text.UTF8Encoding]::new($false))
-    $added = Invoke-Native "git" @("add", "README.md") $exactCommitRoot
+    $added = Invoke-Native "git" @("add", "CHANGELOG.md") $exactCommitRoot
     Assert-True ($added.ExitCode -eq 0) "Could not stage the second exact-commit fixture revision. $($added.Output)"
     $secondCommitResult = Invoke-Native "git" @("commit", "--quiet", "-m", "Synthetic changelog contract revision") $exactCommitRoot
     Assert-True ($secondCommitResult.ExitCode -eq 0) "Could not create the second exact-commit fixture revision. $($secondCommitResult.Output)"
+    $secondCommit = (Invoke-Native "git" @("rev-parse", "HEAD") $exactCommitRoot).Output.Trim()
+    [IO.File]::WriteAllText($committedNotes, $entry)
+    $result = Invoke-Contract $exactCommitRoot "v1.2.3" $secondCommit
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output -match 'unfinished') "Local notes must not override a committed hold. $($result.Output)"
 
     $result = Invoke-Contract $exactCommitRoot "v1.2.3" $firstCommit
-    Assert-True ($result.ExitCode -ne 0) "A release check must reject a checked-out commit different from the expected release commit. Output: $($result.Output)"
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output -match 'checked-out') "A release check must reject a checked-out commit different from the expected release commit. Output: $($result.Output)"
 
-    Write-Output "Changelog contract tests passed: planned and nested targets reject, finalized metadata passes, mismatches fail closed, and the check binds to the exact commit."
+    Write-Output "Changelog contract tests passed for visible final notes, holds, version consistency and the exact committed changelog."
 }
 finally {
     if (Test-Path -LiteralPath $temporaryDirectory) {

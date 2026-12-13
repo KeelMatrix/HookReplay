@@ -20,7 +20,9 @@
 - Package-consumer smoke: `pwsh -NoProfile -File tests/RunPackageConsumerSmoke.ps1`
 - Package inspection contract: `pwsh -NoProfile -File tests/VerifyPackageInspectionContract.ps1 -PackageDirectory artifacts/packages -Version 0.1.2`
 
-Before creating a release tag, finalize the target `CHANGELOG.md` entry with a release date and run the same publication-gate check on the exact commit that will be tagged:
+Before creating a release tag, give the target version exactly one visible `## [X.Y.Z] - yyyy-MM-dd` heading in [CHANGELOG.md](CHANGELOG.md). Use a valid date no later than today in UTC. Include substantive release notes outside comments and code blocks. Resolve draft or hold notices in the introduction and target entry. A separate empty `## [Unreleased]` section is allowed.
+
+Run the publication check on the exact commit you intend to tag.
 
 ```powershell
 pwsh -NoProfile -File scripts/Test-ChangelogContract.ps1 -Tag vX.Y.Z -ExpectedPackageVersion X.Y.Z -ExpectedCommit (git rev-parse HEAD)

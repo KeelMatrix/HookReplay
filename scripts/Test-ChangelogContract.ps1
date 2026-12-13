@@ -60,7 +60,7 @@ function Invoke-Git([string[]] $Arguments) {
         Fail "git $($Arguments -join ' ') failed with exit code $exitCode ($details)."
     }
 
-    return ($output -join [Environment]::NewLine).Trim()
+    return ($output -join [Environment]::NewLine).TrimEnd()
 }
 
 function Get-FileText([string] $Path, [string] $Description) {
@@ -165,6 +165,105 @@ function Assert-VersionReferences([string] $Text, [string] $Path, [string] $Rele
     }
 }
 
+# Read the Markdown structure with PowerShell's bundled parser. Only visible
+# text contributes to a heading or note, never link destinations or comments.
+function Get-VisibleText($Inlines) {
+    foreach ($inline in $Inlines) {
+        if ($inline -is [Markdig.Syntax.Inlines.LiteralInline] -or
+            $inline -is [Markdig.Syntax.Inlines.CodeInline]) {
+            $inline.Content.ToString()
+        }
+        elseif ($inline -is [Markdig.Syntax.Inlines.HtmlEntityInline]) {
+            $inline.Transcoded.ToString()
+        }
+        elseif ($inline -is [Markdig.Syntax.Inlines.LineBreakInline] -or
+            ($inline -is [Markdig.Syntax.Inlines.HtmlInline] -and $inline.Tag -match '^<br\s*/?>$')) {
+            "`n"
+        }
+        elseif ($inline -is [Markdig.Syntax.Inlines.ContainerInline] -and
+            -not ($inline -is [Markdig.Syntax.Inlines.LinkInline] -and $inline.IsImage)) {
+            Get-VisibleText $inline
+        }
+    }
+}
+
+function Test-Unfinished([string] $Text) {
+    # Match status statements and directives, not words like "draft" in prose.
+    $status = 'draft|planned|unreleased|pre[-\s]?release|pending|(?:on\s+)?hold|coming\s+soon|not\s+(?:yet\s+)?(?:published|released)'
+    $placeholder = 't\.?b\.?d|todo|to\s+be\s+determined|none|n/a|no\s+(?:changes|notes)'
+    $label = '(?:release\s+|publication\s+)?status\s*[:=-]\s*|(?:this\s+|the\s+)?(?:version|release|package)\s+is\s+'
+    $end = '(?=$|\s*[.!?:;,(\p{Pd}])'
+    return $Text -match "\bdo\s+not\s+(?:publish|release)(?:\s+(?:this|the)\s+(?:version|package|release))?(?:$end|\s+(?:yet|until|before)\b)" -or
+        $Text -match "\b(?:$label)(?:$status|$placeholder)\b" -or
+        $Text -match "(?:^|[\n.!?:;\p{Pd}]\s*)(?:$status|$placeholder)$end"
+}
+
+function Get-FinalReleaseDate([string] $Text, [string] $Version) {
+    $document = [Markdig.Markdown]::Parse($Text)
+    $versionPattern = [regex]::Escape($Version)
+    $date = $null
+    $section = 'intro'
+    $unreleasedParent = $false
+    $hasNotes = $false
+
+    foreach ($block in [Markdig.Syntax.MarkdownObjectExtensions]::Descendants($document)) {
+        $heading = $block -is [Markdig.Syntax.HeadingBlock]
+        if (-not $heading -and $block -isnot [Markdig.Syntax.ParagraphBlock]) {
+            continue
+        }
+
+        $visible = ((Get-VisibleText $block.Inline) -join '').Trim()
+        if ($heading -and $block.Parent -is [Markdig.Syntax.MarkdownDocument]) {
+            if ($visible -match "^\[?v?$versionPattern(?![\d.])") {
+                if ($date) {
+                    Fail "release version '$Version' must have exactly one changelog release heading."
+                }
+                if ($block.Level -ne 2 -or $unreleasedParent) {
+                    Fail "release version '$Version' must be a level-two heading outside Unreleased."
+                }
+                if ($visible -notmatch "^(?:\[$versionPattern\]|$versionPattern)\s*-\s*(?<date>\d{4}-\d{2}-\d{2})$") {
+                    Fail "release heading '$visible' must end with a release date in yyyy-MM-dd form."
+                }
+                $date = $Matches.date
+                $section = 'target'
+                continue
+            }
+
+            if ($block.Level -eq 1) {
+                $unreleasedParent = $visible -match '\bunreleased\b'
+            }
+            if ($block.Level -le 2 -and $visible -match '^\[?v?\d+\.\d+\.\d+\b') {
+                $section = 'other'
+            }
+            if ($block.Level -le 2 -and $visible -match '^\[?Unreleased\]?$') {
+                $section = 'intro'
+                continue
+            }
+        }
+
+        if ($section -eq 'other') {
+            continue
+        }
+        if (Test-Unfinished $visible) {
+            Fail "release version '$Version' is marked as unfinished or on hold."
+        }
+        if ($heading -and $block.Level -le 2 -and $section -eq 'target') {
+            $section = 'other'
+        }
+        if ($section -eq 'target' -and -not $heading -and $visible -match '\p{L}' -and
+            $visible -notmatch '^(?:release\s+)?status\s*[:=-]\s*\w+\.?$') {
+            $hasNotes = $true
+        }
+    }
+    if (-not $date) {
+        Fail "release version '$Version' is absent from the changelog as a release heading."
+    }
+    if (-not $hasNotes) {
+        Fail "release version '$Version' must include visible release notes."
+    }
+    return $date
+}
+
 if (-not (Test-Path -LiteralPath $RepositoryRoot -PathType Container)) {
     Fail "Repository root '$RepositoryRoot' does not exist."
 }
@@ -203,74 +302,19 @@ if ($declaredPackageVersion -cne $releaseVersion) {
     Fail "repository-declared package version '$declaredPackageVersion' does not match release tag version '$releaseVersion'."
 }
 
-$lines = $changelogText -split "`r?`n"
-$headingPattern = '^(?<indent>\s*)(?<marks>#{1,6})\s+(?<title>.+?)\s*$'
-$targetHeadings = @()
-for ($index = 0; $index -lt $lines.Count; $index++) {
-    $headingMatch = [regex]::Match($lines[$index], $headingPattern)
-    if (-not $headingMatch.Success) {
-        continue
-    }
-
-    $title = $headingMatch.Groups["title"].Value.Trim()
-    $versionMatch = [regex]::Match($title, '^\[(?<version>[^\]]+)\](?:\s*-\s*(?<suffix>.*))?$')
-    if (-not $versionMatch.Success) {
-        $versionMatch = [regex]::Match($title, '^(?<version>\d+\.\d+\.\d+)(?:\s*-\s*(?<suffix>.*))?$')
-    }
-    if ($versionMatch.Success -and $versionMatch.Groups["version"].Value -ceq $releaseVersion) {
-        $targetHeadings += [pscustomobject]@{
-            Index = $index
-            Level = $headingMatch.Groups["marks"].Value.Length
-            Title = $title
-            Suffix = $versionMatch.Groups["suffix"].Value.Trim()
-        }
-    }
-}
-
-if ($targetHeadings.Count -eq 0) {
-    Fail "release version '$releaseVersion' is absent from the changelog as a release heading."
-}
-if ($targetHeadings.Count -ne 1) {
-    Fail "release version '$releaseVersion' must have exactly one changelog release heading."
-}
-
-$targetHeading = $targetHeadings[0]
-if ($targetHeading.Title -match '(?i)\b(planned|unreleased|tbd|not\s+yet\s+published|not\s+published|pre[-\s]?release|to\s+be\s+determined|coming\s+soon)\b') {
-    Fail "release heading '$($targetHeading.Title)' still uses pre-release wording."
-}
-
-for ($index = $targetHeading.Index - 1; $index -ge 0; $index--) {
-    $ancestorMatch = [regex]::Match($lines[$index], $headingPattern)
-    if (-not $ancestorMatch.Success) {
-        continue
-    }
-
-    $ancestorLevel = $ancestorMatch.Groups["marks"].Value.Length
-    if ($ancestorLevel -lt $targetHeading.Level) {
-        $ancestorTitle = $ancestorMatch.Groups["title"].Value.Trim()
-        if ($ancestorTitle -match '(?i)\bunreleased\b') {
-            Fail "release version '$releaseVersion' is nested inside the Unreleased section."
-        }
-        break
-    }
-}
-
-$dateMatch = [regex]::Match($targetHeading.Suffix, '^(?<date>\d{4}-\d{2}-\d{2})(?:\s|$)')
-if (-not $dateMatch.Success) {
-    Fail "release heading '$($targetHeading.Title)' must contain a release date in yyyy-MM-dd form."
-}
+$dateText = Get-FinalReleaseDate $changelogText $releaseVersion
 
 [datetime] $releaseDate = [datetime]::MinValue
 if (-not [datetime]::TryParseExact(
-        $dateMatch.Groups["date"].Value,
+        $dateText,
         "yyyy-MM-dd",
         [Globalization.CultureInfo]::InvariantCulture,
         [Globalization.DateTimeStyles]::None,
         [ref] $releaseDate)) {
-    Fail "release date '$($dateMatch.Groups["date"].Value)' is invalid."
+    Fail "release date '$dateText' is invalid."
 }
 if ($releaseDate.Date -gt [datetime]::UtcNow.Date) {
-    Fail "release date '$($dateMatch.Groups["date"].Value)' is later than the current UTC date."
+    Fail "release date '$dateText' is later than the current UTC date."
 }
 
 foreach ($referencePath in $VersionReferencePaths) {
